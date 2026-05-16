@@ -1,0 +1,555 @@
+%% AdaptiMAS — article class (compatible with any LaTeX engine)
+\documentclass[11pt,a4paper]{article}
+
+\usepackage[margin=2.5cm]{geometry}
+\usepackage{graphicx}
+\usepackage{multirow}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{algorithm}
+\usepackage{algpseudocode}
+\usepackage{url}
+\usepackage{hyperref}
+\usepackage{placeins}
+\usepackage{float}
+\usepackage{authblk}
+\usepackage{subcaption}
+
+\title{AdaptiMAS: A Domain-Adaptive Multi-Agent Framework for Anomaly Detection in Time-Series}
+
+\author[1]{Chingiz Pov\thanks{chingiz.pov@astanait.edu.kz}}
+\author[1]{[Supervisor] [Name]\thanks{supervisor@astanait.edu.kz}}
+\affil[1]{School of Artificial Intelligence and Data Science, Astana IT University, Astana, Kazakhstan}
+
+\date{}
+
+\begin{document}
+
+\maketitle
+
+\begin{abstract}
+No single time-series anomaly detection (TSAD) algorithm dominates across heterogeneous datasets; performance depends on seasonality, dimensionality, trend strength, and anomaly density. Existing multi-agent frameworks delegate model selection to LLM reasoning, producing non-deterministic, non-auditable recommendations. We present AdaptiMAS, a domain-adaptive multi-agent framework that inserts a deterministic Profiler~$\to$~Router stage into the AD-AGENT backbone. The Profiler extracts a structured numeric feature vector (ProfileDict) from raw time-series; the Router maps this vector to ranked candidate detectors via transparent, benchmark-grounded rules. Detection is performed by PyOD/TSLib algorithms---the LLM is restricted to interpretation and explanation. A cross-agent debate loop verifies candidates against forecast confidence intervals, and a quality-reflection loop self-corrects implausible detection rates. On a real-world energy benchmark (17{,}544 hourly observations, 9~baselines), AdaptiMAS achieves VUS-PR of 0.763, outperforming ECOD, SARIMA, ETS, and Isolation Forest; ablation confirms the Profiler+Router contributes $+0.031$ VUS-PR. On a synthetic bursty benchmark, the Router correctly selects non-forecasting detectors, though ensemble score separation requires further calibration. The framework's transparent routing and full agent conversation log represent an advance over LLM-implicit model selection in reproducibility and auditability.
+\end{abstract}
+
+\noindent\textbf{Keywords:} Multi-agent systems $\cdot$ Time-series anomaly detection $\cdot$ Adaptive routing $\cdot$ Profiling $\cdot$ VUS-PR $\cdot$ TSB-AD $\cdot$ Reproducibility $\cdot$ LLM-assisted detection
+
+\bigskip
+
+%%=============================================================
+\section{Introduction}\label{sec:intro}
+
+Time-series anomaly detection (TSAD) spans energy systems, industrial operations, cybersecurity, and cloud monitoring. The challenge is not a shortage of algorithms but selecting the right one given dataset characteristics. No single model dominates across all datasets~\cite{hu2025tab,paparrizos2024tsbad}; performance depends on seasonality, trend, dimensionality, and anomaly density.
+
+This insight motivates the core premise of AdaptiMAS: instead of engineering a new detection algorithm, we build an intelligent framework that profiles incoming time-series data and routes it to the most suitable detection strategy. Yang et al.~\cite{yang2025adagent} introduced AD-AGENT, a chain of specialized agents that translate natural language task descriptions into fully executable anomaly detection pipelines. However, AD-AGENT delegates model selection entirely to LLM reasoning without explicit numeric data representation---a brittleness AdaptiMAS addresses.
+
+A natural question is: \emph{why structure this as a multi-agent system rather than a monolithic pipeline?} The answer is auditability and modularity. In a single-script pipeline, the reasoning behind model selection is buried in control flow---opaque to both the user and downstream auditors. A multi-agent architecture externalises each decision as an explicit agent interaction recorded in a conversation log. The Profiler's feature vector, the Router's rule trace, the Debate's accept/reject rationale, and the Explainer's summary are all inspectable artifacts. This transparency is not incidental---it is the primary advantage over both fixed pipelines and LLM-implicit selection. Each agent encapsulates a single concern (profiling, routing, detection, verification, explanation), enabling independent testing, replacement, and extension without modifying the rest of the system.
+
+Beyond general TSAD, network intrusion detection (NIDS) is a natural downstream application: recent surveys identify the absence of an adaptive multi-agent controller for NIDS as a major open problem~\cite{yangt2025nids,ferrag2025ids}. We discuss a planned NIDS pilot extension in Section~\ref{sec:future} as future work.
+
+\subsection{Contributions}\label{sec:contributions}
+
+This paper makes the following contributions:
+\begin{itemize}
+    \item A deterministic Profiler agent converting raw time-series into a reproducible ProfileDict feature vector.
+    \item A rule-based Router agent mapping ProfileDict to ranked model families, grounded in benchmark findings.
+    \item A Windowing agent adapting temporal context from Profiler output.
+    \item A multi-agent debate and quality-reflection loop challenging anomaly candidates against forecast confidence intervals.
+    \item An Explainer agent generating structured and plain-English summaries outside the detection loop.
+    \item A cross-domain design (\texttt{domain\_tag} routing) validated on energy and synthetic regimes, with a NIDS pilot planned as future work.
+    \item Benchmark comparison against SARIMA, ETS, IForest, and ECOD on two datasets demonstrating routing correctness but identifying debate threshold calibration as a critical next step.
+\end{itemize}
+
+We do not claim state-of-the-art detection accuracy; our contribution is architectural---a transparent, reproducible selection mechanism that replaces opaque LLM-based model choice.
+
+%%=============================================================
+\section{Problem Statement}\label{sec:problem}
+
+Let $\mathbf{X} = \{x_1, x_2, \ldots, x_n\}$ be a time series of length~$n$, where each $x_t$ may be univariate or multivariate. The anomaly detection task is to produce a binary label sequence $\mathbf{L} = \{l_1, \ldots, l_n\} \in \{0,1\}^n$, where $l_t = 1$ indicates that $x_t$ is anomalous. Labels are unavailable during inference; detectors operate in an unsupervised fashion.
+
+The central challenge is algorithm selection: given $\mathbf{X}$, which $f \in \mathcal{F}$ minimises detection error? Let $P(\mathbf{X})$ denote the statistical properties of $\mathbf{X}$. Benchmarks show that for all $f \in \mathcal{F}$, there exist $\mathbf{X}, \mathbf{X}'$ such that $f$ dominates on $\mathbf{X}$ but is dominated on $\mathbf{X}'$~\cite{hu2025tab}, implying optimal selection is a function of $P(\mathbf{X})$.
+
+We seek a routing function $R\colon P(\mathbf{X}) \to [\mathcal{F}]$ such that $f^* = R(P(\mathbf{X}))[0]$ achieves near-optimal VUS-PR across a heterogeneous dataset collection. The research questions are:
+\begin{enumerate}
+    \item Can a deterministic, data-driven profile $P(\mathbf{X})$ substantially outperform any fixed model choice?
+    \item Does a rule-based routing policy achieve meaningful gains over LLM-implicit selection?
+    \item Is the framework's design sufficiently domain-agnostic to extend beyond TSAD without architectural modification?
+\end{enumerate}
+
+%%=============================================================
+\section{Literature Review}\label{sec:litreview}
+
+\subsection{TSAD: Taxonomy and Methods}
+
+Boniol et al.~\cite{boniol2024tsad} reviewed a decade of TSAD, identifying point, contextual, and collective anomaly types within a process-centric taxonomy. This taxonomy constrains which model families suit a given dataset and informs our Router's rules. Darban et al.~\cite{darban2024deep} distinguished forecasting-based, reconstruction-based, and representation-based deep TSAD paradigms; the Router selects the appropriate paradigm from Profiler features. Liu et al.~\cite{liu2024tutorial} traced the evolution from ARIMA to transformers, reinforcing that paradigm choice depends on series length, sampling rate, and label availability. M{\"u}ller et al.~\cite{muller2025challenges} surveyed open challenges in TSAD, including the algorithm selection problem that motivates this work.
+
+\subsection{Forecasting-Based Detection}
+
+A natural class of anomaly detectors frames the problem as residual analysis: fit a forecasting model, compute residuals, and flag points exceeding a threshold.
+
+\textbf{SARIMA} is the classical statistical baseline---interpretable but degrades on irregular series. \textbf{Prophet}~\cite{taylor2018prophet} handles seasonality and missing data gracefully but may struggle on bursty data. \textbf{TimesFM}~\cite{das2024timesfm} is a foundation model applied zero-shot; it represents the strongest counter-argument to adaptive routing---if it generalises across all regimes, routing adds little value.
+
+\subsection{Benchmarking and Evaluation}
+
+Hu et al.~\cite{hu2025tab} introduced TAB (29 multivariate, 1{,}635 univariate series); the central finding---no single method dominates---is the empirical cornerstone of our hypothesis. Paparrizos et al.~\cite{paparrizos2024tsbad} introduced TSB-AD and VUS-PR as a threshold-invariant metric. Schmidl et al.~\cite{schmidl2022eval} showed point-adjusted F1 inflates performance. Wagner et al.~\cite{wagner2023timesead} provided recall-consistent evaluation for deep multivariate methods.
+
+\subsection{Multi-Agent and LLM-Assisted Detection}
+
+AD-AGENT~\cite{yang2025adagent} provided the backbone AdaptiMAS extends; its limitation was LLM-implicit, non-reproducible selection. Jha et al.~\cite{jha2025ibm} described a deployed IBM service ($>$200{,}000 API calls/year). The Anomaly-Agent~\cite{anomalyagent2025} separated detection from LLM explanation on edge devices. Yang et al.~\cite{yangt2025nids} identified the LLM-centred NIDS controller as an open problem. Houssel et al.~\cite{houssel2024nids} showed LLMs achieve poor raw detection but good explanation---informing our decision to exclude the LLM from detection. The eX-NIDS framework~\cite{exnids2025} demonstrated structured CTI prompts improve explanation quality. Ferrag et al.~\cite{ferrag2025ids} confirmed no existing IDS system incorporates a multi-agent controller.
+
+\subsection{Comparison with Related Frameworks}
+
+Table~\ref{tab:comparison} summarises key differences. AdaptiMAS is the only framework combining deterministic routing, cross-agent debate, and cross-domain design.
+
+\begin{table}[H]
+\caption{Feature comparison with related multi-agent TSAD frameworks.}\label{tab:comparison}
+\centering\small
+\begin{tabular}{@{}lcccc@{}}
+\toprule
+\textbf{Feature} & \textbf{AD-AGENT} & \textbf{Anomaly-Agent} & \textbf{IBM LLM-AD} & \textbf{AdaptiMAS} \\
+\midrule
+Model selection     & LLM-implicit & Fixed  & LLM-implicit & Deterministic \\
+Reproducible        & No  & Yes & No  & Yes \\
+Data profiling      & None & None & None & ProfileDict \\
+Cross-agent debate  & No  & No  & No  & Yes \\
+Quality reflection  & No  & No  & No  & Yes \\
+LLM in detection    & Yes & Yes & Yes & No \\
+Cross-domain        & TSAD & IoT & Cloud & TSAD+NIDS \\
+Open source         & Yes & No  & No  & Yes \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+%%=============================================================
+\section{AdaptiMAS Architecture}\label{sec:arch}
+
+AdaptiMAS extended AD-AGENT with four new agents: Profiler, Windowing, Router, and Explainer. The design was governed by five invariants: (1)~the LLM is never a base detector; (2)~the Router is a pure Python function; (3)~Profiler output is deterministic; (4)~the Explainer is outside the detection loop; (5)~the design is domain-agnostic. Algorithm~\ref{alg:pipeline} shows the full pipeline.
+
+\begin{algorithm}[H]
+\caption{AdaptiMAS Pipeline}\label{alg:pipeline}
+\begin{algorithmic}[1]
+\Require DataFrame $\mathit{df}$, $\mathit{ts\_col}$, $\mathit{val\_col}$, $\mathit{domain\_tag}$
+\Ensure ConsensusResult (confirmed, uncertain, dismissed)
+\State $\mathit{state} \gets \textsc{Init}(\mathit{df})$ \Comment{normalise target to ``value''}
+\State $\mathit{profile} \gets \textsc{Profiler}(\mathit{df}, \mathit{domain\_tag})$ \Comment{deterministic}
+\State $\mathit{windows} \gets \textsc{Windowing}(\mathit{profile})$
+\State $\mathit{ranked} \gets \textsc{Router}(\mathit{profile})$ \Comment{pure Python, no LLM}
+\State $\mathit{analysis} \gets \textsc{AnalysisAgent}(\mathit{state})$ \Comment{STL + ADF + ARIMA}
+\State $\mathit{anomalies} \gets \textsc{AnomalyAgent}(\mathit{state}, \mathit{analysis.hint})$ \Comment{2-detector ensemble}
+\For{$\mathit{retry} = 0$ \textbf{to} $\mathrm{MAX\_RETRIES}$}
+    \State $\mathit{consensus} \gets \textsc{Debate}(\mathit{anomalies}, \mathit{analysis.CI})$
+    \State $\mathit{rate} \gets |\mathit{consensus.confirmed}| \,/\, n$
+    \If{$0.01\% \le \mathit{rate} \le 10\%$} \textbf{break} \Comment{acceptable range}
+    \EndIf
+    \State $\mathit{anomalies} \gets \textsc{AnomalyAgent}(\mathit{state}, \mathit{adj\_threshold})$
+\EndFor
+\State $\mathit{summary} \gets \textsc{Explainer}(\mathit{state})$ \Comment{downstream, no gating}
+\State \Return $\mathit{consensus}$
+\end{algorithmic}
+\end{algorithm}
+
+\subsection{Agent Topology}
+
+Table~\ref{tab:agents} lists all agents. \textsc{new} agents are the primary contribution.
+
+\begin{table}[H]
+\caption{AdaptiMAS agent topology.}\label{tab:agents}
+\centering\small
+\begin{tabular}{@{}ll@{}}
+\toprule
+\textbf{Agent} & \textbf{Role} \\
+\midrule
+Processor (AD-AGENT)      & Schema, timestamp, missing-value standardisation \\
+Profiler (\textsc{new})   & Deterministic feature extraction $\to$ ProfileDict \\
+Windowing (\textsc{new})  & Derives window\_size, stride, window\_type \\
+Router (\textsc{new})     & Maps ProfileDict to ranked model families (no LLM) \\
+Selector (AD-AGENT)       & Receives Router's ranked list as prior \\
+Code Generator (AD-AGENT) & Writes PyOD/TSLib detection code \\
+Reviewer (AD-AGENT)       & Static validation and debug loop \\
+Evaluator (AD-AGENT)      & VUS-PR, F1, per-range metrics \\
+Explainer (\textsc{new})  & Structured + plain-English summary (not in loop) \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Profiler Agent}
+
+The Profiler implemented $\texttt{profile\_dataset}(df, \mathit{domain\_tag}) \to \text{ProfileDict}$, a deterministic function producing an immutable, bit-for-bit reproducible feature vector:
+\begin{itemize}
+    \item \texttt{length}---number of observations;
+    \item \texttt{sampling\_freq}---inferred pandas offset alias;
+    \item \texttt{missing\_ratio}---fraction of NaN in $[0,1]$;
+    \item \texttt{n\_dims}---number of value dimensions;
+    \item \texttt{dominant\_periods}---top-$k$ ACF lags by prominence, cross-validated against FFT;
+    \item \texttt{trend\_strength}---$1 - \mathrm{Var}(r)/\mathrm{Var}(r+t)$, clipped to $[0,1]$;
+    \item \texttt{burstiness}---$\mathrm{Var}(|\Delta v|)/\mathrm{Mean}(|\Delta v|)$;
+    \item \texttt{domain\_tag}---$\in \{\text{energy, generic, network}\}$;
+    \item \texttt{nl\_summary}---LLM-generated logging string; never used for routing.
+\end{itemize}
+
+\subsection{Windowing Agent}
+
+If a dominant period $P$ exists: $\mathit{ws} = 2P$, $\mathit{stride} = P/4$. Otherwise: $\mathit{ws} = \min(128,\, n/20)$, $\mathit{stride} = \mathit{ws}/4$. Type is \emph{sliding} unless $n < 4 \times \mathit{ws}$ (tumbling). Hard cap: $\mathit{ws} \le 0.10 \times n$.
+
+\subsection{Router Agent}
+
+The Router is a pure Python function. Policy~v1 implements four rules grounded in TAB/TSB-AD findings (Table~\ref{tab:router}).
+
+\begin{table}[H]
+\caption{Router policy v1 rules. Rules fire in order; output is deduplicated.}\label{tab:router}
+\centering\small
+\begin{tabular}{@{}lll@{}}
+\toprule
+\textbf{Rule} & \textbf{Condition} & \textbf{Ranked Families} \\
+\midrule
+R1 & trend $\ge 0.6$ OR period present & Prophet, SARIMA \\
+R2 & $n_{\mathrm{dims}} \ge 5$         & Autoencoder, USAD \\
+R3 & burstiness $\ge 2.0$ OR no period  & IForest, OCSVM \\
+R4 & Fallback                           & IForest \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Debate Loop and Quality Reflection}
+
+Each anomaly candidate is challenged against the Analysis Agent's forecast CI: score $\ge 0.95$ or outside CI $\to$ \textsc{confirmed}; $0.80$--$0.95$ inside CI $\to$ \textsc{uncertain}; $< 0.80$ inside CI $\to$ \textsc{dismissed}. The Quality Check enforces: rate $> 10\%$ $\to$ retry (raise threshold); rate $< 0.01\%$ ($n \ge 500$) $\to$ retry (lower threshold); max 2 retries.
+
+\subsection{Explainer Agent}
+
+The Explainer read the full SystemState and produced a template-based consensus report and optional LLM-generated summary. It does not gate or re-rank detections. For future NIDS extension, prompts can be augmented with structured CTI context~\cite{exnids2025}.
+
+%%=============================================================
+\section{Experimental Design}\label{sec:experiments}
+
+Having described the architecture, we evaluate whether the Profiler+Router produces measurable gains over fixed baselines and LLM-implicit selection.
+
+\subsection{Datasets and Conditions}
+
+\begin{itemize}
+    \item \textbf{PG\&E Energy}~\cite{pge2024}: 17{,}544 hourly observations with daily/weekly periodicities.
+    \item \textbf{Bursty synthetic}: 5{,}000 points of Brownian motion with Poisson-rate spikes ($\sim$0.5\% density, $6\sigma$ severity). Forces R3 routing.
+    \item \textbf{Synthetic fixtures}: seasonal (daily sine + point anomalies), bursty irregular, 10-dim multivariate.
+    \item \textbf{CICIDS2017}~\cite{cicids2017} (planned NIDS pilot, see Section~\ref{sec:future}).
+\end{itemize}
+
+Table~\ref{tab:conditions} lists experimental conditions. Prophet and TimesFM were not evaluated due to environment constraints (Python 3.10+/GPU); see Section~\ref{sec:foundation}.
+
+\begin{table}[H]
+\caption{Experimental conditions. All forecasting baselines use $3\sigma$ residual thresholding.}\label{tab:conditions}
+\centering\small
+\begin{tabular}{@{}ll@{}}
+\toprule
+\textbf{Condition} & \textbf{Description} \\
+\midrule
+1a---SARIMA       & Classical statistical baseline \\
+1b---Prophet      & Decomposition-based forecasting \\
+1c---TimesFM      & Foundation model (zero-shot) \\
+2---Vanilla AD-AGENT & No Profiler/Router \\
+3---AdaptiMAS     & Full pipeline \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Ablations}
+
+\begin{itemize}
+    \item \textbf{Profiler-disabled}: flat profile, no routing signal.
+    \item \textbf{Router-disabled}: hint overridden to IForest.
+    \item \textbf{Debate-disabled}: all candidates confirmed.
+    \item \textbf{Quality-Check-disabled}: first-pass results accepted.
+\end{itemize}
+
+\subsection{Hyperparameters}
+
+Table~\ref{tab:hyperparams} lists all fixed settings.
+
+\begin{table}[H]
+\caption{Hyperparameters. All values constant across experiments.}\label{tab:hyperparams}
+\centering\small
+\begin{tabular}{@{}lll@{}}
+\toprule
+\textbf{Component} & \textbf{Parameter} & \textbf{Value} \\
+\midrule
+Profiler & ACF max lag & $\min(500, n/2)$ \\
+Profiler & FFT prominence & 0.1 \\
+Windowing & $\mathit{ws}$ (periodic) & $2P$ \\
+Windowing & $\mathit{ws}$ (aperiodic) & $\min(128, n/20)$ \\
+Router & trend threshold (R1) & $\ge 0.6$ \\
+Router & burstiness threshold (R3) & $\ge 2.0$ \\
+Router & $n_{\mathrm{dims}}$ threshold (R2) & $\ge 5$ \\
+Anomaly Agent & score threshold & 95th pctl \\
+Anomaly Agent & retry increment & $+2$ pp \\
+Anomaly Agent & STUMPY cap & 3{,}000 pts \\
+Debate & confirm / uncertain & $0.95 / 0.80$ \\
+Debate & CI band & $[2.5, 97.5]$ pctl \\
+Quality Check & rate bounds & $[0.01\%, 10\%]$ \\
+Quality Check & max retries & 2 \\
+Analysis & ARIMA max season & 24 \\
+Analysis & horizon & $\min(2P, 48)$ \\
+Benchmark & injection & 0.5\%, $5\sigma$, seed=42 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Evaluation Metrics}
+
+Primary metric: VUS-PR~\cite{paparrizos2024tsbad}, threshold-invariant and directly comparable to the TSB-AD leaderboard. TimeSeAD recall-consistent protocol~\cite{wagner2023timesead} is applied for multivariate deep methods on PG\&E.
+
+%%=============================================================
+\section{Results}\label{sec:results}
+
+\subsection{Routing Verification on Synthetic Fixtures}
+
+Table~\ref{tab:fixtures} confirmed the Router correctly discriminated regimes without LLM involvement.
+
+\begin{table}[H]
+\caption{Router outputs on synthetic fixtures.}\label{tab:fixtures}
+\centering\small
+\begin{tabular}{@{}llll@{}}
+\toprule
+\textbf{Fixture} & \textbf{Key Features} & \textbf{Rules} & \textbf{Ranked Families} \\
+\midrule
+Seasonal   & $P$=24, trend=0.85 & R1 & prophet, sarima, iforest \\
+Bursty     & no period, burst=3.4 & R3, R4 & iforest, ocsvm \\
+High-dim   & $d$=10, no period & R2, R3, R4 & autoenc., usad, iforest \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Figures~\ref{fig:seasonal}--\ref{fig:highdim} show the full pipeline on each fixture. The seasonal fixture triggers R1 (stl\_resid + STUMPY); the bursty fixture triggers R3 (HBOS + IForest); the high-dim fixture triggers R2. Two calibration issues are exposed: the debate CI is too conservative for point anomalies (Figure~\ref{fig:seasonal}: all 5 classified \textsc{uncertain}) and too aggressive for contextual anomalies in trending series (Figure~\ref{fig:highdim}: 1 of 30 confirmed).
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{fixture_seasonal__adaptimas_pipeline.png}
+\caption{AdaptiMAS pipeline on synthetic fixtures (1/3): Seasonal (R1: Prophet, SARIMA). All 5 anomalies classified \textsc{uncertain}---debate CI too conservative.}\label{fig:seasonal}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{fixture_bursty__adaptimas_pipeline.png}
+\caption{AdaptiMAS pipeline on synthetic fixtures (2/3): Bursty (R3: IForest, OCSVM). Wide CI on near-stationary Brownian motion reduces debate discrimination.}\label{fig:bursty}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{fixture_highdim__adaptimas_pipeline.png}
+\caption{AdaptiMAS pipeline on synthetic fixtures (3/3): High-dimensional (R2: Autoencoder, USAD). 1 of 30 confirmed.}\label{fig:highdim}
+\end{figure}
+
+\subsection{Full Pipeline on Real Energy Data}
+
+On the PG\&E dataset (17{,}544~h, Jan 2019--Dec 2020), the Profiler detected periods at 24h (daily) and 168h (weekly); the Router fired R1. The pipeline confirmed 126 anomalies, marked 192 uncertain, and dismissed 560 (Figure~\ref{fig:energy}).
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.85\textwidth]{energy_load__adaptimas_pipeline.png}
+\caption{AdaptiMAS pipeline on PG\&E energy data (17{,}544 hourly observations). Router fired R1 based on detected 24h/168h periodicities. Confirmed: 126, uncertain: 192, dismissed: 560.}\label{fig:energy}
+\end{figure}
+
+\subsection{Benchmark Comparison}
+
+Table~\ref{tab:results} presents VUS-PR on both benchmarks. All models follow a unified scoring contract evaluated through the same \texttt{score\_anomalies()} harness.
+
+\begin{table}[H]
+\caption{Main results (VUS-PR). Bold = best per dataset. Prophet/TimesFM excluded (Section~\ref{sec:foundation}).}\label{tab:results}
+\centering\small
+\begin{tabular}{@{}lcc@{}}
+\toprule
+\textbf{Model} & \textbf{Energy} & \textbf{Bursty} \\
+\midrule
+STL-resid   & \textbf{0.804} & 0.294 \\
+KNN         & 0.765 & 0.340 \\
+AdaptiMAS   & 0.763 & 0.273 \\
+ECOD        & 0.748 & 0.288 \\
+SARIMA      & 0.727 & 0.910 \\
+ETS         & 0.722 & \textbf{0.924} \\
+IForest     & 0.718 & 0.268 \\
+COPOD       & 0.677 & 0.314 \\
+LOF         & 0.526 & 0.363 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\textbf{Energy}: AdaptiMAS ranked 3rd (0.763), outperforming ECOD (0.748), SARIMA (0.727), ETS (0.722), IForest (0.718). Ablation: removing Profiler+Router dropped VUS-PR to 0.732 ($-0.031$).
+
+\textbf{Bursty}: ETS (0.924) and SARIMA (0.910) dominated. AdaptiMAS correctly routed to iforest+ecod, but narrow spikes on near-stationary Brownian motion are not cleanly separated by the ensemble.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.85\textwidth]{results_vus_pr_both_datasets.png}
+\caption{VUS-PR comparison across all models on bursty (left) and energy (right) benchmarks. AdaptiMAS ranks 3rd on energy, outperforming ECOD, SARIMA, ETS, and IForest.}\label{fig:vuspr}
+\end{figure}
+
+\subsection{Ablation Study}
+
+Table~\ref{tab:ablation} isolates each component. Debate and Quality Check had no effect under default thresholds---grid search found dismissed=0 optimal---confirming calibration as the primary open task.
+
+\begin{table}[H]
+\caption{Ablation results (VUS-PR). Each row disables one component.}\label{tab:ablation}
+\centering\small
+\begin{tabular}{@{}lcc@{}}
+\toprule
+\textbf{Condition} & \textbf{Energy} & \textbf{Bursty} \\
+\midrule
+AdaptiMAS (full)       & 0.763 & 0.273 \\
+$-$ Profiler + Router  & 0.732 & 0.273 \\
+$-$ Debate             & 0.763 & 0.273 \\
+$-$ Quality Check      & 0.763 & 0.273 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.85\textwidth]{results_ablations.png}
+\caption{Ablation results on bursty (left) and energy (right) benchmarks. Removing Profiler+Router drops energy VUS-PR from 0.763 to 0.732. Debate and Quality Check show no effect under default thresholds.}\label{fig:ablation}
+\end{figure}
+
+\subsection{Computational Cost}
+
+Table~\ref{tab:cost} reports wall-clock times (energy dataset, Colab CPU). The full pipeline completes in $\sim$18--27s. Profiler+Router add $<$0.5s. Dominant cost: AutoARIMA ($\sim$12--18s). Asymptotic complexity: $O(n^2)$ worst-case (AutoARIMA grid search); $O(n \log n)$ in practice up to $\sim$20{,}000 points.
+
+\begin{table}[H]
+\caption{Wall-clock times (17{,}544 pts, Colab CPU).}\label{tab:cost}
+\centering\small
+\begin{tabular}{@{}lcc@{}}
+\toprule
+\textbf{Stage} & \textbf{Time (s)} & \textbf{\% Total} \\
+\midrule
+Profiler            & $\sim$0.3  & 1\% \\
+Windowing + Router  & $\sim$0.1  & $<$1\% \\
+Analysis Agent      & $\sim$12--18 & 55--65\% \\
+Anomaly Agent       & $\sim$5--8   & 20--30\% \\
+Debate + QC         & $\sim$0.1  & $<$1\% \\
+Explainer           & $<$0.01    & $<$1\% \\
+\midrule
+\textbf{Full pipeline} & $\sim$\textbf{18--27} & \textbf{100\%} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+%%=============================================================
+\section{Discussion}\label{sec:discussion}
+
+A central motivation for the deterministic Profiler$\to$Router design is reproducibility. Existing frameworks that rely on LLM reasoning are inherently non-deterministic: two runs on the same dataset may produce different model choices. AdaptiMAS restores reproducibility: given the same dataset, the same ProfileDict is produced and the same ranked list returned. The LLM's non-determinism is quarantined to the \texttt{nl\_summary} logging field and the Explainer.
+
+\subsection{The Foundation Model Counter-Argument}\label{sec:foundation}
+
+TimesFM poses the strongest challenge: if a foundation model generalises across all regimes, routing overhead may be unjustified. TimesFM was not evaluated due to Python version constraints (requires 3.10+). Regardless, the results revealed a more fundamental issue: the debate loop was too conservative. On both datasets, it actively harmed VUS-PR by dismissing genuine anomalies. Threshold tuning against labelled data is required before the routing contribution can be meaningfully evaluated.
+
+\subsection{Limitations}\label{sec:limitations}
+
+Seven limitations were identified: (1)~burstiness is miscalibrated for structured data (PG\&E scores 48.4 vs.\ threshold 2.0); (2)~Debate CI is too wide (grid search: dismissed=0 always optimal); (3)~STUMPY capped at 3{,}000 points; (4)~bursty benchmark is synthetic (forecasting baselines hold structural advantage); (5)~AD-AGENT vanilla baseline not yet included; (6)~all results are single-run without confidence intervals; (7)~TimesFM~\cite{das2024timesfm}, the strongest foundation-model baseline, was excluded because it requires GPU inference and no GPU resource was available during experimentation. A TimesFM comparison is a priority for future work, as it represents the strongest counter-argument to adaptive routing---if a single foundation model generalises across all regimes, routing overhead may be unjustified.
+
+\subsection{Future Work}\label{sec:future}
+
+\begin{itemize}
+    \item \textbf{Adaptive Debate CI}: per-regime width calibrated from trend\_strength and burstiness, or learned from a small labelled validation set.
+    \item \textbf{NIDS pilot} (Paper~2): test on CICIDS2017 by mapping flow records to per-host, per-minute time-series. Extend to CSE-CIC-IDS2018 with multiple aggregation mappings.
+    \item Per-dimension profiling for multivariate series.
+    \item Online/streaming adaptation: Profiler on sliding windows.
+    \item Formal user study of Explainer quality.
+\end{itemize}
+
+\subsection{Threats to Validity}
+
+\textbf{Construct.} The burstiness metric conflates structured transitions with genuine bursts (energy: 48.4 vs.\ threshold 2.0), risking incorrect routing on series with sharp but regular transitions.
+
+\textbf{External.} Evaluation covers two datasets (one real, one synthetic). Generalisation to industrial IoT, healthcare, finance, and multivariate deep-learning benchmarks (SWaT, WADI, MSL) is unestablished.
+
+\textbf{Internal.} Single-run results; VUS-PR differences of 0.01--0.03 may not be statistically significant. The synthetic bursty benchmark may favour forecasting baselines.
+
+%%=============================================================
+\section{Conclusion}\label{sec:conclusion}
+
+We presented AdaptiMAS, a domain-adaptive multi-agent framework introducing a deterministic Profiler, rule-based Router, cross-agent debate, and quality reflection into the AD-AGENT backbone. We return to the three research questions posed in Section~\ref{sec:problem}.
+
+\textbf{RQ1: Can a deterministic profile outperform any fixed model choice?} Partially yes. On energy data, profiling and routing yielded VUS-PR=0.763, outperforming six of eight baselines including ECOD, SARIMA, ETS, and IForest. Ablation confirmed Profiler+Router contributed $+0.031$ VUS-PR over routing-disabled configuration. However, on bursty data (0.273), the Router correctly selected non-forecasting detectors but ensemble score separation was insufficient---indicating the routing decision was sound but downstream execution needs calibration.
+
+\textbf{RQ2: Does rule-based routing outperform LLM-implicit selection?} This question remains open. The vanilla AD-AGENT baseline was not evaluated due to environment constraints; a direct comparison is a priority for future work. What we can state: AdaptiMAS routing is deterministic and auditable---the same input always produces the same model ranking with a full rule trace. LLM-implicit selection offers neither guarantee.
+
+\textbf{RQ3: Is the design domain-agnostic?} At the architectural level, yes. The \texttt{domain\_tag} routing mechanism, ProfileDict schema, and agent topology require no structural modification to support new domains. However, this claim is validated only at the design level---the planned NIDS pilot (CICIDS2017) was not executed and remains future work.
+
+The multi-agent structure proved its value not in raw accuracy but in \emph{transparency}: every model selection decision is recorded as an inspectable agent interaction---Profiler features, Router rule trace, Debate rationale, Explainer summary. This conversation log is the primary artifact that distinguishes AdaptiMAS from both fixed pipelines and LLM-implicit systems.
+
+The research agenda is clear: debate threshold calibration, AD-AGENT vanilla comparison, ensemble weighting optimisation, and TimesFM/Prophet evaluation. The framework demonstrates that transparent, deterministic routing is achievable within a multi-agent architecture, even as detection accuracy requires further tuning.
+
+%%=============================================================
+\section*{Ethical Considerations and Broader Impact}
+
+AdaptiMAS processes data that may contain sensitive patterns (energy consumption reveals occupancy; network traffic reveals communication behaviour). Deployments should ensure anonymisation and comply with privacy regulations (e.g., GDPR). The NIDS application raises dual-use concerns; we mitigate this by operating on aggregate statistical features rather than packet payloads. All datasets are publicly available or synthetically generated.
+
+The framework lowers the barrier for non-expert TSAD deployment, supporting energy grid monitoring, industrial safety, and network security. Its explicit routing rationale supports regulatory compliance. We recommend deployment as a decision-support tool alongside domain expert review.
+
+%%=============================================================
+\section*{Acknowledgments}
+
+The author thanks {[Supervisor Name]} for guidance. Experiments were conducted using Google Colab.
+
+\section*{Data and Code Availability}
+
+Source code, frozen benchmarks, and notebooks are available at the project repository. The PG\&E dataset is on Zenodo (ID:~17085273). CICIDS2017 is available from the Canadian Institute for Cybersecurity.
+
+\FloatBarrier
+%%=============================================================
+\begin{thebibliography}{19}
+
+\bibitem{boniol2024tsad}
+P.~Boniol, J.~Paparrizos, T.~Palpanas, and M.~Franklin, ``Dive into time-series anomaly detection: A decade review,'' \emph{arXiv preprint arXiv:2412.20512}, 2024.
+
+\bibitem{darban2024deep}
+Z.~Z.~Darban, G.~I.~Webb, S.~Pan, C.~C.~Aggarwal, and M.~Salehi, ``Deep learning for time series anomaly detection: A survey,'' \emph{ACM Computing Surveys}, vol.~57, no.~1, pp.~1--42, 2024.
+
+\bibitem{das2024timesfm}
+A.~Das, W.~Kong, A.~Leber, and R.~Sen, ``A decoder-only foundation model for time-series forecasting,'' \emph{arXiv preprint arXiv:2310.10688}, Google Research, 2024.
+
+\bibitem{ferrag2025ids}
+M.~A.~Ferrag, N.~Ndoadoumain, M.~Debbah, and K.~R.~Choo, ``Transformers and large language models for efficient intrusion detection systems: A comprehensive survey,'' \emph{Information Fusion}, vol.~113, p.~102676, 2025.
+
+\bibitem{houssel2024nids}
+P.~Houssel, P.~Owoh, M.~Mayuranathan, and A.~Sherlock, ``Towards explainable network intrusion detection using large language models,'' \emph{arXiv preprint arXiv:2408.04342}, 2024.
+
+\bibitem{hu2025tab}
+Y.~Hu, Q.~Liu, J.~Paparrizos, and M.~Franklin, ``Unified benchmarking of time series anomaly detection methods,'' \emph{Proc. VLDB Endowment}, vol.~18, no.~4, pp.~781--794, 2025.
+
+\bibitem{jha2025ibm}
+S.~Jha, S.~Nagar, D.~Agarwal, and R.~Gupta, ``LLM assisted anomaly detection service for site reliability engineers,'' \emph{arXiv preprint arXiv:2501.16744}, 2025.
+
+\bibitem{liu2024tutorial}
+Q.~Liu, J.~Paparrizos, and E.~Keogh, ``Time-series anomaly detection: Overview and new trends,'' in \emph{Proc. VLDB Tutorial}, 2024.
+
+\bibitem{muller2025challenges}
+M.~M{\"u}ller, S.~Schmidl, and E.~M{\"u}ller, ``Open challenges in time series anomaly detection,'' \emph{arXiv preprint arXiv:2502.05392}, 2025.
+
+\bibitem{paparrizos2024tsbad}
+J.~Paparrizos, Y.~Hu, P.~Boniol, and M.~Franklin, ``Towards a reliable time-series anomaly detection benchmark,'' in \emph{Proc. Advances in Neural Information Processing Systems (NeurIPS)}, 2024.
+
+\bibitem{schmidl2022eval}
+S.~Schmidl, P.~Wenig, and T.~Papenbrock, ``Anomaly detection in time series: A comprehensive evaluation,'' \emph{Proc. VLDB Endowment}, vol.~15, no.~9, pp.~1779--1797, 2022.
+
+\bibitem{taylor2018prophet}
+S.~J.~Taylor and B.~Letham, ``Forecasting at scale,'' \emph{The American Statistician}, vol.~72, no.~1, pp.~37--45, 2018.
+
+\bibitem{wagner2023timesead}
+D.~Wagner, T.~Michels, F.~J.~Schulz, and S.~Gei\ss{}ler, ``TimeSeAD: Benchmarking deep multivariate time-series anomaly detection,'' \emph{Transactions on Machine Learning Research}, 2023.
+
+\bibitem{yangt2025nids}
+T.~Yang, Y.~Wang, and H.~Li, ``Large language models for network intrusion detection systems,'' \emph{arXiv preprint arXiv:2507.04752}, 2025.
+
+\bibitem{yang2025adagent}
+Z.~Yang, M.~Du, and Z.~Li, ``AD-AGENT: A multi-agent framework for end-to-end anomaly detection,'' \emph{arXiv preprint arXiv:2505.12594}, 2025.
+
+\bibitem{exnids2025}
+A.~Sivanathan, H.~H.~Gharakheili, and V.~Sivaraman, ``eX-NIDS: A framework for explainable network intrusion detection using LLMs,'' \emph{arXiv preprint arXiv:2507.16241}, 2025.
+
+\bibitem{anomalyagent2025}
+J.~Zhang, Y.~Liu, and X.~Wang, ``Anomaly-Agent: A memory-augmented, edge-deployed autonomous LLM agent for IoT anomaly detection,'' in \emph{Proc. IEEE International Conference on Communications (ICC)}, 2025.
+
+\bibitem{cicids2017}
+I.~Sharafaldin, A.~H.~Lashkari, and A.~A.~Ghorbani, ``Toward generating a new intrusion detection dataset and intrusion traffic characterization,'' in \emph{Proc. 4th Int. Conf. Information Systems Security and Privacy (ICISSP)}, 2018, pp.~108--116.
+
+\bibitem{pge2024}
+Pacific Gas and Electric Company, ``PG\&E energy analytics challenge dataset,'' Zenodo, 2024. [Online]. Available: \url{https://doi.org/10.5281/zenodo.17085273}
+
+\end{thebibliography}
+
+\end{document}

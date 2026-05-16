@@ -183,15 +183,24 @@ Detector B (from profile):
 Threshold: 95th percentile of ensemble scores, raised by 2pp per retry.
 
 ### 3.6 Debate
-**Status: implemented** (`adaptimas.ipynb` §12)
+**Status: implemented, calibration in progress** (`adaptimas.ipynb` §12, tuning §27b)
 
 Cross-agent challenge using Analysis Agent's STL residual CI as evidence:
 - CI = trend + seasonal + [2.5th, 97.5th percentile of residuals]
-- CONFIRM_THRESHOLD = 0.95; UNCERTAIN_THRESHOLD = 0.80
+- Default: CONFIRM_THRESHOLD = 0.95; UNCERTAIN_THRESHOLD = 0.80
 - Each dismissal logged as a CHALLENGE → RESPONSE message exchange
 
-**Known issue:** threshold too conservative — injected anomalies in clean seasonal series
-are dismissed because they fall within a wide CI. Calibration against labeled data in Phase 4.
+**Confirmed issue (Phase 4 results):** Default thresholds are too conservative. On both
+energy and bursty benchmarks, AdaptiMAS underperforms all fixed baselines (energy: 0.564
+vs ECOD 0.748; bursty: 0.268 vs ETS 0.924). The Debate loop dismisses genuine anomalies
+because the STL forecast CI is wide enough to contain most injected anomalies. Ablation
+evidence: disabling Profiler+Router *improves* VUS-PR to 0.743 on energy, confirming that
+the detection stage is sound but Debate aggressively filters correct detections.
+
+**Tuning approach (§27b):** Grid search over `CONFIRM_THRESHOLD × UNCERTAIN_THRESHOLD ×
+CI_BAND` using `fast_debate()` — a pure function that re-runs only the debate logic on
+pre-computed `SystemState`, avoiding full pipeline re-execution. Best parameters applied
+in §27c via monkey-patch of `run_debate` for a tuned vs baseline comparison.
 
 ### 3.7 Quality Check
 **Status: implemented** (`adaptimas.ipynb` §12)
@@ -309,9 +318,11 @@ class SystemState:
   Confirmed periods: 336h (bi-weekly), 24h (daily), 168h (weekly).
   Unlabeled — anomalies will be injected synthetically for benchmark evaluation.
 
-**Second dataset (to be selected — P1.3):**
-- One bursty/irregular TSB-AD series with real labels. Will contrast with energy dataset
-  to demonstrate routing adaptivity: Router must choose different detectors for each.
+**Second dataset (synthetic bursty — D.4):**
+- Synthetic Brownian motion with Poisson-rate spike bursts (~0.5% anomaly density, 6σ
+  severity, n=5000). Falls back from `data/bursty.csv` (real TSB-AD series, if provided)
+  to synthetic generation. Frozen to `data/benchmark_bursty.npz`. Router correctly selects
+  different detectors (iforest/ocsvm) vs energy (prophet/sarima).
 
 **Primary benchmark:** TSB-AD (Paparrizos et al., 2024) — 1,070 series, 40 datasets.
 **Primary metric:** VUS-PR (threshold-invariant).
@@ -339,6 +350,11 @@ Router replaced with LLM selection.
 **Key hypothesis:** AdaptiMAS outperforms fixed baselines on the bursty dataset
 (where Prophet/SARIMA collapse) while remaining competitive on the seasonal energy
 dataset. This validates the routing contribution.
+
+**Status (Colab run, default thresholds):** Hypothesis NOT yet confirmed. AdaptiMAS
+underperforms all baselines on both datasets due to over-aggressive Debate dismissal.
+Debate threshold tuning (D.8) is expected to close the gap. Ablations confirm the
+detection stage itself is competitive (no_profiler_no_router ablation = 0.743 on energy).
 
 ---
 

@@ -1,0 +1,369 @@
+{
+  "seed": 42,
+  "density": 0.005,
+  "severity": 5.0,
+  "period": 336,
+  "n_rows": 17544,
+  "n_labeled": 82,
+  "by_type_count": {
+    "point": 29,
+    "contextual": 29,
+    "level_shift": 24
+  },
+  "anomalies": [
+    {
+      "type": "point",
+      "start": 1569,
+      "end": 1570,
+      "severity": 5.0
+    },
+    {
+      "type": "point",
+      "start": 11481,
+      "end": 11482,
+      "severity": 5.0
+    },
+    {
+      "type": "point",
+      "start": 7597,
+      "end": 7598,
+      "severity": 5.0
+    },
+    {
+      "type": "point",
+      "start": 1511,
+      "end": 1512,
+      "severity": 5.0
+    },
+    {
+      "type": "point",
+      "start": 3537,
+      "end": 3538,
+      "severity": 5.0
+    },
+    {
+      "type": "point",
+      "start": 9235,
+      "end": 9236,
+      "severity": 5.0
+    },
+    {
+      "type": "point",
+      "start": 12904,
+      "end": 12905,
+      "severity": 5.0
+    },
+    {
+      "type": "point",
+      "start": 12584,
+      "end": 12585,
+      "severity": 5.0
+    },
+    {
+      "type": "point",
+      "start": 9003,
+      "end": 9004,
+      "severity": 5.0
+    },
+    {
+      "type": "point",
+      "start": 14728,
+      "end": 14729,
+      "severity": 5.0
+    },
+    {
+      "type": "point",
+      "start": 8777,
+      "end": 8778,
+      "severity": 5.0
+    },
+    {
+      "type": "point",
+      "start": 3205,
+      "end": 3206,
+      "severity": 5.0
+    },
+    {
+      "type": "point",
+      "start": 13708,
+      "end": 13709,
+      "severity": 5.0
+    },
+    {
+      "type": "point",
+      "start": 7060,
+      "end": 7061,
+      "severity": 5.0
+    },
+    {
+      "type": "point",
+      "start": 9568,
+      "end": 9569,
+      "severity": 5.0
+    },
+    {
+      "type": "point",
+      "start": 7902,
+      "end": 7903,
+      "severity": 5.0
+    },
+    {
+      "type": "point",
+      "start": 1620,
+      "end": 1621,
+      "severity": 5.0
+    },
+    {
+      "type": "point",
+      "start": 15572,
+      "end": 15573,
+      "severity": 5.0
+    },
+    {
+      "type": "point",
+      "start": 15053,
+      "end": 15054,
+      "severity": 5.0
+    },
+    {
+      "type": "point",
+      "start": 4857,
+      "end": 4858,
+      "severity": 5.0
+    },
+    {
+      "type": "point",
+      "start": 2901,
+      "end": 2902,
+      "severity": 5.0
+    },
+    {
+      "type": "point",
+      "start": 12287,
+      "end": 12288,
+      "severity": 5.0
+    },
+    {
+      "type": "point",
+      "start": 1195,
+      "end": 1196,
+      "severity": 5.0
+    },
+    {
+      "type": "point",
+      "start": 7819,
+      "end": 7820,
+      "severity": 5.0
+    },
+    {
+      "type": "point",
+      "start": 11890,
+      "end": 11891,
+      "severity": 5.0
+    },
+    {
+      "type": "point",
+      "start": 13328,
+      "end": 13329,
+      "severity": 5.0
+    },
+    {
+      "type": "point",
+      "start": 6385,
+      "end": 6386,
+      "severity": 5.0
+    },
+    {
+      "type": "point",
+      "start": 8732,
+      "end": 8733,
+      "severity": 5.0
+    },
+    {
+      "type": "point",
+      "start": 9588,
+      "end": 9589,
+      "severity": 5.0
+    },
+    {
+      "type": "contextual",
+      "start": 16041,
+      "end": 16042,
+      "severity": 168.0
+    },
+    {
+      "type": "contextual",
+      "start": 16815,
+      "end": 16816,
+      "severity": 168.0
+    },
+    {
+      "type": "contextual",
+      "start": 7237,
+      "end": 7238,
+      "severity": 168.0
+    },
+    {
+      "type": "contextual",
+      "start": 5774,
+      "end": 5775,
+      "severity": 168.0
+    },
+    {
+      "type": "contextual",
+      "start": 15749,
+      "end": 15750,
+      "severity": 168.0
+    },
+    {
+      "type": "contextual",
+      "start": 8247,
+      "end": 8248,
+      "severity": 168.0
+    },
+    {
+      "type": "contextual",
+      "start": 2403,
+      "end": 2404,
+      "severity": 168.0
+    },
+    {
+      "type": "contextual",
+      "start": 4072,
+      "end": 4073,
+      "severity": 168.0
+    },
+    {
+      "type": "contextual",
+      "start": 9881,
+      "end": 9882,
+      "severity": 168.0
+    },
+    {
+      "type": "contextual",
+      "start": 11693,
+      "end": 11694,
+      "severity": 168.0
+    },
+    {
+      "type": "contextual",
+      "start": 16347,
+      "end": 16348,
+      "severity": 168.0
+    },
+    {
+      "type": "contextual",
+      "start": 14495,
+      "end": 14496,
+      "severity": 168.0
+    },
+    {
+      "type": "contextual",
+      "start": 11004,
+      "end": 11005,
+      "severity": 168.0
+    },
+    {
+      "type": "contextual",
+      "start": 1840,
+      "end": 1841,
+      "severity": 168.0
+    },
+    {
+      "type": "contextual",
+      "start": 5542,
+      "end": 5543,
+      "severity": 168.0
+    },
+    {
+      "type": "contextual",
+      "start": 14015,
+      "end": 14016,
+      "severity": 168.0
+    },
+    {
+      "type": "contextual",
+      "start": 6835,
+      "end": 6836,
+      "severity": 168.0
+    },
+    {
+      "type": "contextual",
+      "start": 5129,
+      "end": 5130,
+      "severity": 168.0
+    },
+    {
+      "type": "contextual",
+      "start": 4290,
+      "end": 4291,
+      "severity": 168.0
+    },
+    {
+      "type": "contextual",
+      "start": 2572,
+      "end": 2573,
+      "severity": 168.0
+    },
+    {
+      "type": "contextual",
+      "start": 294,
+      "end": 295,
+      "severity": 168.0
+    },
+    {
+      "type": "contextual",
+      "start": 809,
+      "end": 810,
+      "severity": 168.0
+    },
+    {
+      "type": "contextual",
+      "start": 2138,
+      "end": 2139,
+      "severity": 168.0
+    },
+    {
+      "type": "contextual",
+      "start": 10055,
+      "end": 10056,
+      "severity": 168.0
+    },
+    {
+      "type": "contextual",
+      "start": 10541,
+      "end": 10542,
+      "severity": 168.0
+    },
+    {
+      "type": "contextual",
+      "start": 6147,
+      "end": 6148,
+      "severity": 168.0
+    },
+    {
+      "type": "contextual",
+      "start": 17077,
+      "end": 17078,
+      "severity": 168.0
+    },
+    {
+      "type": "contextual",
+      "start": 3860,
+      "end": 3861,
+      "severity": 168.0
+    },
+    {
+      "type": "contextual",
+      "start": 17248,
+      "end": 17249,
+      "severity": 168.0
+    },
+    {
+      "type": "level_shift",
+      "start": 14934,
+      "end": 14958,
+      "severity": 2.5
+    }
+  ]
+}

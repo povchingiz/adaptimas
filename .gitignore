@@ -4,3 +4,11 @@ __pycache__/
 *.pyc
 .ipynb_checkpoints/
 .DS_Store
+.env
+figs_colab/
+CLAUDE.md
+.vscode/
+docs/session-state.json
+data/Test.xlsx
+data/Train.xlsx
+*.pptx.pdf
